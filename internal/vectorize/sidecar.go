@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -174,7 +175,7 @@ func EnsureSidecar(ctx context.Context, baseDir string) (binPath, modelDir strin
 	binPath = binP
 
 	// Check if binary exists
-	if _, statErr := exec.LookPath(binPath); statErr != nil {
+	if _, statErr := os.Stat(binPath); os.IsNotExist(statErr) {
 		// Download binary from GitHub Releases
 		if err = downloadBinary(ctx, binDir, binPath); err != nil {
 			return
@@ -182,8 +183,10 @@ func EnsureSidecar(ctx context.Context, baseDir string) (binPath, modelDir strin
 	}
 
 	// Check if model weights exist
-	if _, statErr := exec.LookPath(filepath.Join(modelDir, "model.onnx")); statErr != nil {
-		if _, statErr2 := exec.LookPath(filepath.Join(modelDir, "tokenizer.json")); statErr2 != nil {
+	modelFile := filepath.Join(modelDir, "model_qint8_avx512_vnni.onnx")
+	tokenizerFile := filepath.Join(modelDir, "tokenizer.json")
+	if _, statErr := os.Stat(modelFile); os.IsNotExist(statErr) {
+		if _, statErr2 := os.Stat(tokenizerFile); os.IsNotExist(statErr2) {
 			// Download model weights from Hugging Face
 			if err = downloadModel(ctx, modelDir); err != nil {
 				return
@@ -195,14 +198,101 @@ func EnsureSidecar(ctx context.Context, baseDir string) (binPath, modelDir strin
 }
 
 func downloadBinary(ctx context.Context, dir, targetPath string) error {
-	// TODO: implement GitHub Releases download
-	// URL pattern: https://github.com/diamondBelema/lyap/releases/download/v{version}/lyap-sidecar-{os}-{arch}
-	return fmt.Errorf("sidecar binary not found at %s — download not yet implemented", targetPath)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return fmt.Errorf("sidecar: mkdir: %w", err)
+	}
+
+	goos := runtime.GOOS
+	goarch := runtime.GOARCH
+	ext := ""
+	if goos == "windows" {
+		ext = ".exe"
+	}
+
+	// Try to get the version from the binary name or use "latest"
+	version := "latest"
+	url := fmt.Sprintf("https://github.com/diamondBelema/lyap/releases/download/%s/lyap-sidecar-%s-%s%s",
+		version, goos, goarch, ext)
+
+	fmt.Printf("downloading sidecar binary from %s...\n", url)
+
+	if err := downloadFile(ctx, url, targetPath); err != nil {
+		return fmt.Errorf("sidecar: download binary: %w", err)
+	}
+
+	// Make executable
+	if err := os.Chmod(targetPath, 0755); err != nil {
+		return fmt.Errorf("sidecar: chmod: %w", err)
+	}
+
+	return nil
 }
 
 func downloadModel(ctx context.Context, dir string) error {
-	// TODO: implement Hugging Face download
-	// URL: https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/onnx/model_qint8_avx512_vnni.onnx
-	// + tokenizer.json + tokenizer_config.json
-	return fmt.Errorf("model weights not found at %s — download not yet implemented", dir)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return fmt.Errorf("sidecar: mkdir: %w", err)
+	}
+
+	baseURL := "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main"
+
+	files := []struct {
+		name string
+		url  string
+	}{
+		{"model_qint8_avx512_vnni.onnx", baseURL + "/onnx/model_qint8_avx512_vnni.onnx"},
+		{"tokenizer.json", baseURL + "/tokenizer.json"},
+		{"tokenizer_config.json", baseURL + "/tokenizer_config.json"},
+	}
+
+	for _, f := range files {
+		target := filepath.Join(dir, f.name)
+		if _, err := os.Stat(target); err == nil {
+			continue // already exists
+		}
+
+		fmt.Printf("downloading %s...\n", f.name)
+		if err := downloadFile(ctx, f.url, target); err != nil {
+			return fmt.Errorf("sidecar: download model: %w", err)
+		}
+	}
+
+	return nil
+}
+
+func downloadFile(ctx context.Context, url, targetPath string) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return err
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("download failed: status %d", resp.StatusCode)
+	}
+
+	// Write to temp file first, then rename (atomic)
+	tmpPath := targetPath + ".tmp"
+	f, err := os.Create(tmpPath)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		f.Close()
+		os.Remove(tmpPath) // cleanup on failure
+	}()
+
+	if _, err := io.Copy(f, resp.Body); err != nil {
+		return err
+	}
+
+	if err := f.Close(); err != nil {
+		return err
+	}
+
+	return os.Rename(tmpPath, targetPath)
 }
