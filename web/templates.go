@@ -397,7 +397,7 @@ const layoutOpen = `<!DOCTYPE html>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
   <style>` + css + `</style>
-  <script type="module" src="https://cdn.jsdelivr.net/gh/starfederation/datastar@v1.0.0-beta.11/bundles/datastar.js"></script>
+  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
 </head>
 <body class="page">
   <nav class="nav">
@@ -414,7 +414,6 @@ const layoutClose = `
     </div>
   </main>
   <footer class="status-bar">
-    <span id="note-count" data-signals-count="0" data-text="$count + ' notes'">0 notes</span>
     <span>lyap</span>
   </footer>
 </body>
@@ -422,7 +421,7 @@ const layoutClose = `
 
 const indexHTML = layoutOpen + `
       <div class="eyebrow">notes</div>
-      <div id="notes" data-init="@get('/api/notes')">
+      <div id="notes" hx-get="/api/notes" hx-trigger="load" hx-swap="innerHTML">
         <div class="empty">
           <p>loading...</p>
         </div>
@@ -437,15 +436,22 @@ const recallHTML = layoutOpen + `
       <div class="recall-input-wrap">
         <input type="text"
                class="input recall-input"
+               name="q"
                placeholder="recall notes..."
-               data-signals:query="''"
-               data-signals:beta="2.5"
-               data-on:input="@get('/api/recall?q='+$query+'&beta='+$beta)">
+               hx-get="/api/recall"
+               hx-trigger="input changed delay:300ms"
+               hx-include="[name='beta']"
+               hx-target="#results"
+               hx-swap="innerHTML">
         <div class="recall-beta">
           <label>sharpness</label>
-          <input type="range" min="0.5" max="8" step="0.1" data-bind="beta"
-                 data-on:input="@get('/api/recall?q='+$query+'&beta='+$beta)">
-          <span class="val" data-text="$beta.toFixed(1)">2.5</span>
+          <input type="range" min="0.5" max="8" step="0.1" name="beta" value="2.5"
+                 hx-get="/api/recall"
+                 hx-trigger="input changed delay:300ms"
+                 hx-include="[name='q']"
+                 hx-target="#results"
+                 hx-swap="innerHTML">
+          <span class="val">2.5</span>
         </div>
       </div>
       <div id="results" class="results-list"></div>
@@ -453,16 +459,17 @@ const recallHTML = layoutOpen + `
 
 const editorHTML = layoutOpen + `
       <div class="eyebrow">new note</div>
-      <div class="editor-wrap">
-        <textarea class="editor-textarea"
-                  placeholder="write your note here..."
-                  data-bind="content"></textarea>
-        <div class="editor-actions">
-          <button class="btn btn-primary btn-sm"
-                  data-on:click="@post('/api/note', {payload: {content: $content}})">
-            save
-          </button>
-          <a href="/" class="btn btn-ghost btn-sm">cancel</a>
+      <form hx-post="/api/note"
+            hx-swap="none"
+            hx-on::after-request="window.location.href = '/'">
+        <div class="editor-wrap">
+          <textarea class="editor-textarea"
+                    name="content"
+                    placeholder="write your note here..."></textarea>
+          <div class="editor-actions">
+            <button type="submit" class="btn btn-primary btn-sm">save</button>
+            <a href="/" class="btn btn-ghost btn-sm">cancel</a>
+          </div>
         </div>
-      </div>
+      </form>
 ` + layoutClose
