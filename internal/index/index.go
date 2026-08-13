@@ -2,6 +2,7 @@ package index
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -140,4 +141,38 @@ func (idx *Index) Store() *store.Store {
 // Vectorizer returns the underlying vectorizer.
 func (idx *Index) Vectorizer() vectorize.Vectorizer {
 	return idx.vect
+}
+
+// ListNotes returns all notes with their titles and tags.
+func (idx *Index) ListNotes() ([]NoteInfo, error) {
+	notes, err := idx.store.ListNotes()
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]NoteInfo, len(notes))
+	for i, n := range notes {
+		// Extract title from path (filename without extension)
+		title := n.Path
+		if idx := strings.LastIndex(title, "/"); idx >= 0 {
+			title = title[idx+1:]
+		}
+		if idx := strings.LastIndex(title, "."); idx >= 0 {
+			title = title[:idx]
+		}
+
+		result[i] = NoteInfo{
+			ID:    n.ID,
+			Title: title,
+			Tags:  n.Tags,
+		}
+	}
+	return result, nil
+}
+
+// NoteInfo holds minimal note information for listing.
+type NoteInfo struct {
+	ID    string
+	Title string
+	Tags  []string
 }

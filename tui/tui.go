@@ -57,13 +57,30 @@ type recallResult struct {
 type editorModel struct {
 	content textinput.Model
 	cursor  int
+	title   string
 }
+
+// recallQueryMsg is sent when the recall query changes.
+type recallQueryMsg struct {
+	query string
+}
+
+// recallResultsMsg holds recall results.
+type recallResultsMsg struct {
+	results []recallResult
+}
+
+// noteSavedMsg is sent after a note is saved.
+type noteSavedMsg struct{}
 
 // New creates a new TUI model.
 func New(cfg index.Config, idx *index.Index, watcher *index.Watcher) Model {
 	ti := textinput.New()
 	ti.Placeholder = "recall notes..."
 	ti.Focus()
+
+	eti := textinput.New()
+	eti.Placeholder = "note content..."
 
 	return Model{
 		cfg:     cfg,
@@ -73,6 +90,9 @@ func New(cfg index.Config, idx *index.Index, watcher *index.Watcher) Model {
 		recall: recallModel{
 			query: ti,
 			beta:  cfg.BetaDefault,
+		},
+		editor: editorModel{
+			content: eti,
 		},
 	}
 }
@@ -93,25 +113,83 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, textinput.Blink
 		case "n":
 			m.view = viewEditor
-			return m, nil
+			m.editor.content.Focus()
+			return m, textinput.Blink
 		case "esc":
 			m.view = viewList
 			return m, nil
 		case "enter":
 			if m.view == viewList && len(m.list.notes) > 0 {
-				// Select note
-				return m, nil
+				// Select note — open in editor
+				note := m.list.notes[m.list.cursor]
+				m.view = viewEditor
+				m.editor.content.SetValue(note.title)
+				m.editor.content.Focus()
+				return m, textinput.Blink
+			}
+			if m.view == viewEditor {
+				// Save note
+				content := m.editor.content.Value()
+				if content == "" {
+					return m, nil
+				}
+				cmd := m.saveNote(content)
+				return m, cmd
 			}
 		case "up", "k":
 			if m.view == viewList && m.list.cursor > 0 {
 				m.list.cursor--
 			}
+			if m.view == viewRecall && m.recall.cursor > 0 {
+				m.recall.cursor--
+			}
 		case "down", "j":
 			if m.view == viewList && m.list.cursor < len(m.list.notes)-1 {
 				m.list.cursor++
 			}
+			if m.view == viewRecall && m.recall.cursor < len(m.recall.results)-1 {
+				m.recall.cursor++
+			}
+		case "left":
+			if m.view == viewRecall && m.recall.beta > 0.1 {
+				m.recall.beta -= 0.1
+				if m.recall.beta < 0.1 {
+					m.recall.beta = 0.1
+				}
+			}
+		case "right":
+			if m.view == viewRecall && m.recall.beta < 10.0 {
+				m.recall.beta += 0.1
+			}
+		case "d":
+			if m.view == viewList && len(m.list.notes) > 0 {
+				// Delete note
+				note := m.list.notes[m.list.cursor]
+				cmd := m.deleteNote(note.id)
+				return m, cmd
+			}
+		case "tab":
+			if m.view == viewRecall && len(m.recall.results) > 0 {
+				// Open selected recall result
+				result := m.recall.results[m.recall.cursor]
+				m.view = viewEditor
+				m.editor.content.SetValue(result.title)
+				m.editor.content.Focus()
+				return m, textinput.Blink
+			}
 		}
 	case tea.WindowSizeMsg:
+		return m, nil
+	case recallQueryMsg:
+		// Run recall
+		results := m.runRecall(msg.query)
+		m.recall.results = results
+		m.recall.cursor = 0
+		return m, nil
+	case noteSavedMsg:
+		// Reload notes and switch to list
+		m.loadNotes()
+		m.view = viewList
 		return m, nil
 	}
 
@@ -119,7 +197,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m.view {
 	case viewRecall:
 		var cmd tea.Cmd
+		old := m.recall.query.Value()
 		m.recall.query, cmd = m.recall.query.Update(msg)
+		new := m.recall.query.Value()
+		if old != new {
+			return m, tea.Batch(cmd, func() tea.Msg {
+				return recallQueryMsg{query: new}
+			})
+		}
 		return m, cmd
 	case viewEditor:
 		var cmd tea.Cmd
@@ -184,9 +269,7 @@ func (m Model) viewList() string {
 func (m Model) viewRecall() string {
 	var sb strings.Builder
 
-	sb.WriteString("  recall (β=")
-	sb.WriteString(fmt.Sprintf("%.1f", m.recall.beta))
-	sb.WriteString(")\n\n")
+	sb.WriteString(fmt.Sprintf("  recall (β=%.1f  ←/→ to adjust)\n\n", m.recall.beta))
 	sb.WriteString("  ")
 	sb.WriteString(m.recall.query.View())
 	sb.WriteString("\n\n")
@@ -199,6 +282,7 @@ func (m Model) viewRecall() string {
 			}
 			sb.WriteString(fmt.Sprintf("%s%.3f  %s\n", cursor, r.score, r.title))
 		}
+		sb.WriteString("\n  tab: open  ↑/↓: navigate\n")
 	} else if m.recall.query.Value() != "" {
 		sb.WriteString("  no results\n")
 	}
@@ -212,7 +296,67 @@ func (m Model) viewEditor() string {
 	sb.WriteString("  new note\n\n")
 	sb.WriteString("  ")
 	sb.WriteString(m.editor.content.View())
-	sb.WriteString("\n\n  press enter to save, esc to cancel\n")
+	sb.WriteString("\n\n  enter: save  esc: cancel\n")
 
 	return sb.String()
+}
+
+// runRecall performs the recall operation.
+func (m Model) runRecall(query string) []recallResult {
+	if query == "" {
+		return nil
+	}
+
+	scored, err := m.idx.RecallByName(query, m.recall.beta)
+	if err != nil {
+		return nil
+	}
+
+	results := make([]recallResult, len(scored))
+	for i, r := range scored {
+		results[i] = recallResult{
+			id:    r.ID,
+			score: r.Score,
+			title: r.ID, // Use ID as title for now
+		}
+	}
+	return results
+}
+
+// saveNote saves a new note.
+func (m Model) saveNote(content string) tea.Cmd {
+	return func() tea.Msg {
+		// Create note with content as title for now
+		_, err := m.idx.WriteNote(content, index.SourceTUI)
+		if err != nil {
+			return err
+		}
+		return noteSavedMsg{}
+	}
+}
+
+// deleteNote deletes a note by ID.
+func (m Model) deleteNote(noteID string) tea.Cmd {
+	return func() tea.Msg {
+		// TODO: implement note deletion in store
+		return nil
+	}
+}
+
+// loadNotes reloads the note list from the index.
+func (m *Model) loadNotes() {
+	notes, err := m.idx.ListNotes()
+	if err != nil {
+		m.err = err
+		return
+	}
+
+	m.list.notes = make([]noteItem, len(notes))
+	for i, n := range notes {
+		m.list.notes[i] = noteItem{
+			id:    n.ID,
+			title: n.Title,
+			tags:  n.Tags,
+		}
+	}
 }
