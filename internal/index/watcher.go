@@ -161,6 +161,12 @@ func (vw *Watcher) reindexFile(path string) {
 		return
 	}
 
+	// Ensure note exists in store
+	if err := ensureNoteInStore(vw.idx, fm, path); err != nil {
+		log.Printf("index: ensure note in store %s: %v", fm.ID, err)
+		return
+	}
+
 	// Vectorize
 	vec, err := vw.idx.vect.Vectorize(body)
 	if err != nil {
