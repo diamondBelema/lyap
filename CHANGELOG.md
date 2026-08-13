@@ -32,5 +32,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Access log: RecordAccess, GetLastAccess, DecayWeight
   - Cluster operations: SaveCluster, GetCluster, ListClusters
   - Decay weights: GetDecayWeights, GetDecayWeight
+- `internal/index/` — file watcher, reindex pipeline, WriteNote
+  - Config: vault path, β default, halflife, clustering thresholds
+  - Index struct: X matrix coordination, recall with decay, access tracking
+  - WriteNote(): single write path for all callers
+  - Near-duplicate check via high-β recall
+  - Atomicity check: TextTiling split point detection
+  - Auto-chunk for MCP agents (inherits parent tags)
+  - Frontmatter parsing, tag normalization
+  - File watcher (fsnotify): debounced reindex, auto-remove on delete
+  - ReindexAll: full vault rescan
 - `README.md` — project overview, architecture, build instructions
 - `CHANGELOG.md` — this file

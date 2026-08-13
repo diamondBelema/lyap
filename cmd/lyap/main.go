@@ -1,0 +1,97 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+
+	"github.com/diamondBelema/lyap/internal/index"
+	"github.com/diamondBelema/lyap/internal/store"
+	"github.com/diamondBelema/lyap/internal/vectorize"
+)
+
+func main() {
+	// CLI flags
+	vaultPath := flag.String("vault", defaultVaultPath(), "path to the notes vault directory")
+	webMode := flag.Bool("web", false, "start the web UI")
+	port := flag.Int("port", 8080, "web server port")
+	VectorProvider := flag.String("vectorizer", "tfidf", "embedding provider: sidecar, api, tfidf")
+	flag.Parse()
+
+	// Ensure vault directory exists
+	if err := os.MkdirAll(*vaultPath, 0755); err != nil {
+		log.Fatalf("failed to create vault: %v", err)
+	}
+
+	// Initialize store
+	dbPath := filepath.Join(index.DataDir(), "lyap.db")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0755); err != nil {
+		log.Fatalf("failed to create data dir: %v", err)
+	}
+
+	st, err := store.Open(dbPath)
+	if err != nil {
+		log.Fatalf("failed to open store: %v", err)
+	}
+	defer st.Close()
+
+	// Initialize vectorizer
+	ctx := context.Background()
+	vect, err := vectorize.New(ctx, vectorize.Config{
+		Provider: *VectorProvider,
+		TFIDFDim: 384,
+	})
+	if err != nil {
+		log.Fatalf("failed to create vectorizer: %v", err)
+	}
+
+	// Initialize index
+	cfg := index.DefaultConfig(*vaultPath)
+	idx, err := index.New(cfg, st, vect)
+	if err != nil {
+		log.Fatalf("failed to create index: %v", err)
+	}
+
+	// Start file watcher
+	watcher, err := index.NewWatcher(idx)
+	if err != nil {
+		log.Fatalf("failed to start watcher: %v", err)
+	}
+	defer watcher.Close()
+
+	// Full reindex on first run
+	if idx.Len() == 0 {
+		log.Println("empty vault, running initial reindex...")
+		if err := watcher.ReindexAll(); err != nil {
+			log.Printf("reindex failed: %v", err)
+		}
+	}
+
+	log.Printf("lyap ready — vault: %s, notes: %d, vectorizer: %s", *vaultPath, idx.Len(), *VectorProvider)
+
+	// Handle mode
+	if *webMode {
+		log.Printf("web UI at http://localhost:%d", *port)
+		// TODO: start web server
+	} else {
+		log.Println("TUI mode — press Ctrl+C to exit")
+		// TODO: start TUI
+	}
+
+	// Wait for interrupt
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	<-sigCh
+
+	fmt.Println("\nshutting down...")
+}
+
+func defaultVaultPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".lyap", "vault")
+}
