@@ -58,6 +58,10 @@ func (s *Store) migrate() error {
 			cluster_id TEXT PRIMARY KEY,
 			label TEXT
 		)`,
+		`CREATE TABLE IF NOT EXISTS note_clusters (
+			note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+			cluster_id TEXT REFERENCES clusters(cluster_id) ON DELETE SET NULL
+		)`,
 
 		// Resettable cache
 		`CREATE TABLE IF NOT EXISTS access_log (
