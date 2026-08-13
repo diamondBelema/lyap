@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/diamondBelema/lyap/internal/store"
 	"github.com/diamondBelema/lyap/internal/vectorize"
 	"github.com/diamondBelema/lyap/tui"
+	"github.com/diamondBelema/lyap/web"
 )
 
 func main() {
@@ -76,9 +78,12 @@ func main() {
 
 	// Handle mode
 	if *webMode {
-		log.Printf("web UI at http://localhost:%d", *port)
-		// TODO: start web server
-		fmt.Println("web mode not yet implemented")
+		srv := web.NewServer(cfg, idx, watcher)
+		addr := fmt.Sprintf(":%d", *port)
+		log.Printf("web UI at http://localhost%s", addr)
+		if err := http.ListenAndServe(addr, srv); err != nil {
+			log.Fatalf("web server error: %v", err)
+		}
 	} else {
 		// Start TUI
 		m := tui.New(cfg, idx, watcher)

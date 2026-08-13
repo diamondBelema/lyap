@@ -42,5 +42,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Frontmatter parsing, tag normalization
   - File watcher (fsnotify): debounced reindex, auto-remove on delete
   - ReindexAll: full vault rescan
+- `cmd/lyap/` — CLI entry point
+  - Flags: --vault, --web, --port, --vectorizer
+  - Store, vectorizer, index initialization
+  - File watcher startup
+- `tui/` — bubbletea frontend
+  - List view: scrollable note list, cursor navigation
+  - Recall view: text input, β display, results with scores
+  - Editor view: text input for new notes
+  - Keyboard shortcuts: / recall, n new, esc back, j/k navigate
 - `README.md` — project overview, architecture, build instructions
 - `CHANGELOG.md` — this file

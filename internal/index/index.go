@@ -118,3 +118,23 @@ func (idx *Index) Len() int {
 	defer idx.mu.RUnlock()
 	return idx.X.Len()
 }
+
+// RecallByName takes a text query, vectorizes it, and performs recall.
+// Returns the scored results.
+func (idx *Index) RecallByName(query string, beta float64) ([]hopfield.Scored, error) {
+	vec, err := idx.vect.Vectorize(query)
+	if err != nil {
+		return nil, fmt.Errorf("index: vectorize query: %w", err)
+	}
+	return idx.RecallWithAccess(vec, beta, idx.cfg.TopK), nil
+}
+
+// Store returns the underlying store (for external operations like tag updates).
+func (idx *Index) Store() *store.Store {
+	return idx.store
+}
+
+// Vectorizer returns the underlying vectorizer.
+func (idx *Index) Vectorizer() vectorize.Vectorizer {
+	return idx.vect
+}
