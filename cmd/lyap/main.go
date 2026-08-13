@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/signal"
 	"path/filepath"
-	"syscall"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/diamondBelema/lyap/internal/index"
 	"github.com/diamondBelema/lyap/internal/store"
 	"github.com/diamondBelema/lyap/internal/vectorize"
+	"github.com/diamondBelema/lyap/tui"
 )
 
 func main() {
@@ -78,17 +78,15 @@ func main() {
 	if *webMode {
 		log.Printf("web UI at http://localhost:%d", *port)
 		// TODO: start web server
+		fmt.Println("web mode not yet implemented")
 	} else {
-		log.Println("TUI mode — press Ctrl+C to exit")
-		// TODO: start TUI
+		// Start TUI
+		m := tui.New(cfg, idx, watcher)
+		p := tea.NewProgram(m, tea.WithAltScreen())
+		if _, err := p.Run(); err != nil {
+			log.Fatalf("TUI error: %v", err)
+		}
 	}
-
-	// Wait for interrupt
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
-	<-sigCh
-
-	fmt.Println("\nshutting down...")
 }
 
 func defaultVaultPath() string {
