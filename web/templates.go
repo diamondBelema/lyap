@@ -422,11 +422,13 @@ const layoutClose = `
 
 const indexHTML = layoutOpen + `
       <div class="eyebrow">notes</div>
-      <div id="notes">
+      <div id="notes" data-on-load="$$get('/api/notes')">
         <div class="empty">
-          <p>no notes yet</p>
-          <a href="/recall" class="btn btn-ghost btn-sm">start recalling</a>
+          <p>loading...</p>
         </div>
+      </div>
+      <div style="margin-top: var(--space-5)">
+        <a href="/new" class="btn btn-primary btn-sm">new note</a>
       </div>
 ` + layoutClose
 
