@@ -397,7 +397,7 @@ const layoutOpen = `<!DOCTYPE html>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
   <style>` + css + `</style>
-  <script src="https://cdn.jsdelivr.net/npm/datastar@1.0.0-beta.1/dist/datastar.js"></script>
+  <script type="module" src="https://cdn.jsdelivr.net/gh/starfederation/datastar@v1.0.0-beta.11/bundles/datastar.js"></script>
 </head>
 <body class="page">
   <nav class="nav">
@@ -422,7 +422,7 @@ const layoutClose = `
 
 const indexHTML = layoutOpen + `
       <div class="eyebrow">notes</div>
-      <div id="notes" data-on-load="$$get('/api/notes')">
+      <div id="notes" data-init="@get('/api/notes')">
         <div class="empty">
           <p>loading...</p>
         </div>
@@ -438,13 +438,13 @@ const recallHTML = layoutOpen + `
         <input type="text"
                class="input recall-input"
                placeholder="recall notes..."
-               data-signals-query=""
-               data-signals-beta="2.5"
-               data-on-input="$$get('/api/recall?q='+$query+'&beta='+$beta)">
+               data-signals:query="''"
+               data-signals:beta="2.5"
+               data-on:input="@get('/api/recall?q='+$query+'&beta='+$beta)">
         <div class="recall-beta">
           <label>sharpness</label>
-          <input type="range" min="0.5" max="8" step="0.1" data-model="beta"
-                 data-on-input="$$get('/api/recall?q='+$query+'&beta='+$beta)">
+          <input type="range" min="0.5" max="8" step="0.1" data-bind="beta"
+                 data-on:input="@get('/api/recall?q='+$query+'&beta='+$beta)">
           <span class="val" data-text="$beta.toFixed(1)">2.5</span>
         </div>
       </div>
@@ -456,10 +456,10 @@ const editorHTML = layoutOpen + `
       <div class="editor-wrap">
         <textarea class="editor-textarea"
                   placeholder="write your note here..."
-                  data-signals-content=""></textarea>
+                  data-bind="content"></textarea>
         <div class="editor-actions">
           <button class="btn btn-primary btn-sm"
-                  data-on-click="$$post('/api/note', {body: JSON.stringify({content: $content})})">
+                  data-on:click="@post('/api/note', {payload: {content: $content}})">
             save
           </button>
           <a href="/" class="btn btn-ghost btn-sm">cancel</a>
