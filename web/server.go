@@ -58,37 +58,41 @@ func (s *Server) handleAPIRecall(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query().Get("q")
 	beta := parseBeta(r)
 
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
 
+	var html string
 	if query == "" {
-		w.Write([]byte(`<div class="empty"><p>type to recall notes...</p></div>`))
-		return
+		html = `<div class="empty"><p>type to recall notes...</p></div>`
+	} else {
+		results, err := s.idx.RecallByName(query, beta)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		if len(results) == 0 {
+			html = `<div class="empty"><p>no results found</p></div>`
+		} else {
+			var sb strings.Builder
+			for _, r := range results {
+				sb.WriteString(`<div class="result-item">`)
+				sb.WriteString(fmt.Sprintf(`<span class="result-title">%s</span>`, escapeHTML(r.ID)))
+				sb.WriteString(fmt.Sprintf(`<span class="result-score">%.3f</span>`, r.Score))
+				sb.WriteString(`</div>`)
+			}
+			html = sb.String()
+		}
 	}
 
-	results, err := s.idx.RecallByName(query, beta)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	if len(results) == 0 {
-		w.Write([]byte(`<div class="empty"><p>no results found</p></div>`))
-		return
-	}
-
-	var sb strings.Builder
-	for _, r := range results {
-		sb.WriteString(`<div class="result-item">`)
-		sb.WriteString(fmt.Sprintf(`<span class="result-title">%s</span>`, escapeHTML(r.ID)))
-		sb.WriteString(fmt.Sprintf(`<span class="result-score">%.3f</span>`, r.Score))
-		sb.WriteString(`</div>`)
-	}
-
-	w.Write([]byte(sb.String()))
+	fmt.Fprintf(w, "event: datastar-patch-elements\ndata: selector #results\ndata: mode inner\ndata: elements %s\n\n", html)
 }
 
 func (s *Server) handleAPINotes(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
 
 	notes, err := s.idx.Store().ListNotes()
 	if err != nil {
@@ -96,32 +100,39 @@ func (s *Server) handleAPINotes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var html string
 	if len(notes) == 0 {
-		w.Write([]byte(`<div class="empty"><p>no notes yet</p><a href="/new" class="btn btn-ghost btn-sm">create first note</a></div>`))
-		return
-	}
-
-	var sb strings.Builder
-	for _, n := range notes {
-		title := n.ID
-		if title == "" {
-			title = "(untitled)"
-		}
-		sb.WriteString(`<div class="note-item">`)
-		sb.WriteString(fmt.Sprintf(`<span class="note-title">%s</span>`, escapeHTML(title)))
-		sb.WriteString(`<div class="note-right">`)
-		if len(n.Tags) > 0 {
-			sb.WriteString(`<div class="note-tags">`)
-			for _, tag := range n.Tags {
-				sb.WriteString(fmt.Sprintf(`<span class="note-tag">%s</span>`, escapeHTML(tag)))
+		html = `<div class="empty"><p>no notes yet</p><a href="/new" class="btn btn-ghost btn-sm">create first note</a></div>`
+	} else {
+		var sb strings.Builder
+		for _, n := range notes {
+			title := n.Path
+			if idx := strings.LastIndex(title, "/"); idx >= 0 {
+				title = title[idx+1:]
 			}
-			sb.WriteString(`</div>`)
+			if idx := strings.LastIndex(title, "."); idx >= 0 {
+				title = title[:idx]
+			}
+			if title == "" {
+				title = "(untitled)"
+			}
+			sb.WriteString(`<div class="note-item">`)
+			sb.WriteString(fmt.Sprintf(`<span class="note-title">%s</span>`, escapeHTML(title)))
+			sb.WriteString(`<div class="note-right">`)
+			if len(n.Tags) > 0 {
+				sb.WriteString(`<div class="note-tags">`)
+				for _, tag := range n.Tags {
+					sb.WriteString(fmt.Sprintf(`<span class="note-tag">%s</span>`, escapeHTML(tag)))
+				}
+				sb.WriteString(`</div>`)
+			}
+			sb.WriteString(fmt.Sprintf(`<span class="note-date">%s</span>`, n.CreatedAt.Format("Jan 2")))
+			sb.WriteString(`</div></div>`)
 		}
-		sb.WriteString(fmt.Sprintf(`<span class="note-date">%s</span>`, n.CreatedAt.Format("Jan 2")))
-		sb.WriteString(`</div></div>`)
+		html = sb.String()
 	}
 
-	w.Write([]byte(sb.String()))
+	fmt.Fprintf(w, "event: datastar-patch-elements\ndata: selector #notes\ndata: mode inner\ndata: elements %s\n\n", html)
 }
 
 func (s *Server) handleEditor(w http.ResponseWriter, r *http.Request) {
@@ -143,14 +154,16 @@ func (s *Server) handleAPINote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := s.idx.WriteNote(req.Content, index.SourceWeb)
+	_, err := s.idx.WriteNote(req.Content, index.SourceWeb)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(result)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	fmt.Fprint(w, "event: datastar-execute-script\ndata: script window.location.href = '/'\n\n")
 }
 
 func parseBeta(r *http.Request) float64 {
