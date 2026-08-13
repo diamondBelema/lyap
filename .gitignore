@@ -32,3 +32,6 @@ Thumbs.db
 
 # Sidecar binary (downloaded at runtime)
 ~/.lyap/bin/
+
+# Rust sidecar build artifacts
+sidecar/target/
