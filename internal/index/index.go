@@ -7,6 +7,7 @@ import (
 
 	"github.com/diamondBelema/lyap/internal/hopfield"
 	"github.com/diamondBelema/lyap/internal/store"
+	"github.com/diamondBelema/lyap/internal/tagger"
 	"github.com/diamondBelema/lyap/internal/vectorize"
 )
 
@@ -19,18 +20,20 @@ type Index struct {
 	X     *hopfield.X
 	store *store.Store
 	vect  vectorize.Vectorizer
+	tags  tagger.TagExtractor
 
 	// Superseded note IDs (hard override — forced to zero in recall)
 	superseded map[string]bool
 }
 
 // New creates a new Index, loading existing data from the store.
-func New(cfg Config, st *store.Store, vect vectorize.Vectorizer) (*Index, error) {
+func New(cfg Config, st *store.Store, vect vectorize.Vectorizer, tags tagger.TagExtractor) (*Index, error) {
 	idx := &Index{
 		cfg:        cfg,
 		X:          &hopfield.X{},
 		store:      st,
 		vect:       vect,
+		tags:       tags,
 		superseded: make(map[string]bool),
 	}
 

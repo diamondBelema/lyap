@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/diamondBelema/lyap/internal/index"
 	"github.com/diamondBelema/lyap/internal/store"
+	"github.com/diamondBelema/lyap/internal/tagger"
 	"github.com/diamondBelema/lyap/internal/vectorize"
 	"github.com/diamondBelema/lyap/tui"
 	"github.com/diamondBelema/lyap/web"
@@ -23,6 +24,9 @@ func main() {
 	webMode := flag.Bool("web", false, "start the web UI")
 	port := flag.Int("port", 8080, "web server port")
 	VectorProvider := flag.String("vectorizer", "tfidf", "embedding provider: sidecar, api, tfidf")
+	taggerProvider := flag.String("tagger", "none", "tag extraction provider: groq, openrouter, openai, ollama, none")
+	taggerKey := flag.String("tagger-key", "", "API key for tag extraction (or set TAGGER_KEY env)")
+	taggerModel := flag.String("tagger-model", "", "model for tag extraction (provider default if empty)")
 	flag.Parse()
 
 	// Ensure vault directory exists
@@ -52,9 +56,21 @@ func main() {
 		log.Fatalf("failed to create vectorizer: %v", err)
 	}
 
+	// Initialize tagger
+	taggerCfg := tagger.DefaultConfig(*taggerProvider)
+	if *taggerKey != "" {
+		taggerCfg.APIKey = *taggerKey
+	} else if envKey := os.Getenv("TAGGER_KEY"); envKey != "" {
+		taggerCfg.APIKey = envKey
+	}
+	if *taggerModel != "" {
+		taggerCfg.Model = *taggerModel
+	}
+	tags := tagger.NewFromConfig(taggerCfg)
+
 	// Initialize index
 	cfg := index.DefaultConfig(*vaultPath)
-	idx, err := index.New(cfg, st, vect)
+	idx, err := index.New(cfg, st, vect, tags)
 	if err != nil {
 		log.Fatalf("failed to create index: %v", err)
 	}
@@ -74,7 +90,7 @@ func main() {
 		}
 	}
 
-	log.Printf("lyap ready — vault: %s, notes: %d, vectorizer: %s", *vaultPath, idx.Len(), *VectorProvider)
+	log.Printf("lyap ready — vault: %s, notes: %d, vectorizer: %s, tagger: %s", *vaultPath, idx.Len(), *VectorProvider, *taggerProvider)
 
 	// Handle mode
 	if *webMode {
