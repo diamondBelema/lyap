@@ -30,5 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Vector storage: SaveVector, GetVector, LoadAllVectors
   - Tag operations: ReplaceTags, NotesByTag, AllTags
   - Access log: RecordAccess, GetLastAccess, DecayWeight
+  - Cluster operations: SaveCluster, GetCluster, ListClusters
+  - Decay weights: GetDecayWeights, GetDecayWeight
 - `README.md` — project overview, architecture, build instructions
 - `CHANGELOG.md` — this file
