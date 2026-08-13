@@ -51,5 +51,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Recall view: text input, β display, results with scores
   - Editor view: text input for new notes
   - Keyboard shortcuts: / recall, n new, esc back, j/k navigate
+- `web/` — HTTP server + datastar web UI
+  - Server: routes, API endpoints (/api/recall, /api/notes)
+  - Templates: index page, recall page
+- `docs/index.html` — landing page for GitHub Pages
+  - Interactive Hopfield basin canvas visualization
+  - Real-time β slider controlling particle drift
+  - Sections: how it works, comparison vs hosted stores, architecture grid
 - `README.md` — project overview, architecture, build instructions
 - `CHANGELOG.md` — this file
