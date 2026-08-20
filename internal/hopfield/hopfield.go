@@ -113,16 +113,19 @@ func Recall(m *X, query []float64, beta float64, decayWeights []float64, topK in
 		}
 	}
 
-	// score each candidate by dot product with retrieved pattern
+	// Final score is relevance-first: how similar the candidate is to the query
+	// (c.sim), nudged by agreement with the retrieved attractor pattern. Ranking
+	// purely by the blend would let generic notes that resemble the centroid
+	// beat genuinely relevant ones.
 	type scored struct {
 		idx   int
 		score float64
 	}
-	scoredCands := make([]scored, len(cands))
 	retrievedNorm := l2norm(retrieved)
+	scoredCands := make([]scored, len(cands))
 	for i, c := range cands {
-		sim := dot(m.Vectors[c.idx], retrieved) / (l2norm(m.Vectors[c.idx]) * retrievedNorm)
-		scoredCands[i] = scored{idx: c.idx, score: sim}
+		att := dot(m.Vectors[c.idx], retrieved) / (l2norm(m.Vectors[c.idx]) * retrievedNorm)
+		scoredCands[i] = scored{idx: c.idx, score: 0.7*c.sim + 0.3*att}
 	}
 
 	// sort descending by score

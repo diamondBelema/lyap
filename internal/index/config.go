@@ -17,12 +17,12 @@ type Config struct {
 	// Default: 7.0
 	HalflifeDays float64
 
-	// ClusterN is the minimum number of changed notes before triggering clustering.
-	// Default: 20
+	// ClusterN is the minimum number of notes in the vault before clustering.
+	// Default: 5
 	ClusterN int
 
-	// ClusterHours is the minimum hours since last clustering before triggering.
-	// Default: 24.0
+	// ClusterHours is the minimum hours since last clustering before re-running.
+	// Default: 0.5
 	ClusterHours float64
 
 	// DuplicateThreshold is the cosine similarity threshold for near-duplicate detection.
@@ -44,8 +44,8 @@ func DefaultConfig(vaultPath string) Config {
 		VaultPath:          vaultPath,
 		BetaDefault:        1.0,
 		HalflifeDays:       7.0,
-		ClusterN:           20,
-		ClusterHours:       24.0,
+		ClusterN:           5,
+		ClusterHours:       0.5,
 		DuplicateThreshold: 0.95,
 		AtomicityThreshold: 1.0,
 		TopK:              100,

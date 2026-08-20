@@ -78,8 +78,17 @@ func (idx *Index) WriteNote(content string, source Source, opts ...WriteOption) 
 		fm.Tags = normalizeTags(callerTags)
 		fm.TagsLocked = true
 	} else if !fm.TagsLocked && source != SourceFileWatch {
-		// No caller tags and not locked — would trigger AI extraction
-		// For now, leave tags as-is (AI extraction is a later phase)
+		// No caller tags and not locked — run AI extraction
+		existingTags, _ := idx.store.AllTags()
+		var existingList []string
+		for tag := range existingTags {
+			existingList = append(existingList, tag)
+		}
+		aiTags, err := idx.tags.ExtractTags(body, existingList)
+		if err == nil && len(aiTags) > 0 {
+			// Merge: prefer existing tags, add new ones
+			fm.Tags = mergeTags(fm.Tags, aiTags, existingList)
+		}
 	}
 
 	// Near-duplicate check
@@ -113,6 +122,9 @@ func (idx *Index) WriteNote(content string, source Source, opts ...WriteOption) 
 		return nil, fmt.Errorf("index: write file: %w", err)
 	}
 	result.Path = notePath
+
+	// Ensure note is in the store immediately (don't wait for watcher)
+	_ = idx.store.CreateNote(fm.ID, notePath, fm.TagsLocked, fm.Tags)
 
 	// Store supersede relationships
 	if len(fm.Supersedes) > 0 {
@@ -165,6 +177,56 @@ func parseMarkdown(content string) (*Frontmatter, string) {
 
 	yaml.Unmarshal([]byte(parts[1]), fm)
 	return fm, parts[2]
+}
+
+// mergeTags combines existing note tags with AI-suggested tags.
+// It prefers tags that already exist in the system, then adds new ones.
+func mergeTags(existing []string, aiTags []string, systemTags []string) []string {
+	systemSet := make(map[string]bool)
+	for _, t := range systemTags {
+		systemSet[t] = true
+	}
+
+	existingSet := make(map[string]bool)
+	for _, t := range existing {
+		existingSet[t] = true
+	}
+
+	var result []string
+	// Keep existing tags first
+	for _, t := range existing {
+		result = append(result, t)
+	}
+
+	// Add AI tags that are either new to this note or match system tags
+	for _, t := range aiTags {
+		if existingSet[t] {
+			continue
+		}
+		// Prefer tags that already exist in the system
+		if systemSet[t] {
+			result = append(result, t)
+		}
+	}
+
+	// If still under 5, add remaining AI tags
+	for _, t := range aiTags {
+		if existingSet[t] {
+			continue
+		}
+		alreadyAdded := false
+		for _, r := range result {
+			if r == t {
+				alreadyAdded = true
+				break
+			}
+		}
+		if !alreadyAdded && len(result) < 5 {
+			result = append(result, t)
+		}
+	}
+
+	return normalizeTags(result)
 }
 
 // normalizeTags lowercases, deduplicates, and caps tags.

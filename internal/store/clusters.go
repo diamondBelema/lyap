@@ -1,8 +1,9 @@
 package store
 
 import (
+	"database/sql"
 	"encoding/json"
-	"time"
+	"strings"
 )
 
 // Cluster represents a group of related notes.
@@ -110,18 +111,16 @@ func (s *Store) SetNoteCluster(noteID, clusterID string) error {
 	return err
 }
 
-// GetChangedNotesSince returns notes that were modified since the given time,
-// along with their vectors and tags, up to the given limit.
-func (s *Store) GetChangedNotesSince(since time.Time, limit int) ([]NoteVector, error) {
+// LoadAllNoteVectors returns every note with a stored vector, its tags, and a
+// title derived from the filename. Used for full clustering rebuilds.
+func (s *Store) LoadAllNoteVectors() ([]NoteVector, error) {
 	rows, err := s.db.Query(`
-		SELECT n.id, v.vector, n.tags, n.title
+		SELECT n.id, n.path, v.vector, (
+			SELECT group_concat(tag, ',') FROM tags WHERE note_id = n.id
+		)
 		FROM notes n
-		LEFT JOIN vectors v ON v.note_id = n.id
-		WHERE n.updated_at >= ?
-		AND v.vector IS NOT NULL
-		ORDER BY n.updated_at DESC
-		LIMIT ?
-	`, since, limit)
+		JOIN vectors v ON v.note_id = n.id
+		ORDER BY n.created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -130,21 +129,38 @@ func (s *Store) GetChangedNotesSince(since time.Time, limit int) ([]NoteVector, 
 	var notes []NoteVector
 	for rows.Next() {
 		nv := NoteVector{}
+		var path string
 		var vectorBytes []byte
-		var tagsJSON string
-		if err := rows.Scan(&nv.ID, &vectorBytes, &tagsJSON, &nv.Title); err != nil {
+		var tagsStr sql.NullString
+		if err := rows.Scan(&nv.ID, &path, &vectorBytes, &tagsStr); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(vectorBytes, &nv.Vector); err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal([]byte(tagsJSON), &nv.Tags); err != nil {
-			// Tags might be empty
-			nv.Tags = nil
+		title := path
+		if i := strings.LastIndex(title, "/"); i >= 0 {
+			title = title[i+1:]
+		}
+		if i := strings.LastIndex(title, "."); i >= 0 {
+			title = title[:i]
+		}
+		nv.Title = title
+		if tagsStr.Valid && tagsStr.String != "" {
+			nv.Tags = strings.Split(tagsStr.String, ",")
 		}
 		notes = append(notes, nv)
 	}
 	return notes, nil
+}
+
+// ClearClusters removes all cluster definitions and assignments.
+func (s *Store) ClearClusters() error {
+	if _, err := s.db.Exec(`DELETE FROM note_clusters`); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM clusters`)
+	return err
 }
 
 // NoteVector holds a note ID and its embedding for clustering.

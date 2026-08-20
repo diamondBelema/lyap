@@ -8,7 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/diamondBelema/lyap/internal/cluster"
 	"github.com/diamondBelema/lyap/internal/hopfield"
+	"github.com/diamondBelema/lyap/internal/tasks"
+	"github.com/diamondBelema/lyap/internal/vectorize"
 	"github.com/fsnotify/fsnotify"
 	"gopkg.in/yaml.v3"
 )
@@ -18,6 +21,8 @@ type Watcher struct {
 	idx  *Index
 	w    *fsnotify.Watcher
 	done chan struct{}
+
+	lastCluster time.Time
 }
 
 // NewWatcher creates a file watcher for the vault directory.
@@ -92,6 +97,7 @@ func (vw *Watcher) loop() {
 		case <-debounce.C:
 			debounced = false
 			vw.reindex()
+			vw.recluster()
 
 		case <-vw.done:
 			return
@@ -119,6 +125,14 @@ func (vw *Watcher) handleRemove(path string) {
 
 // reindex scans the vault and updates X + SQLite.
 func (vw *Watcher) reindex() {
+	// Rebuild corpus statistics first so per-file vectorization uses correct
+	// IDF weights (files are the source of truth; learned stats may be stale).
+	if l, ok := vw.idx.vect.(vectorize.Learner); ok {
+		if bodies, err := readCorpus(vw.idx.cfg.VaultPath); err == nil {
+			l.Learn(bodies)
+		}
+	}
+
 	entries, err := os.ReadDir(vw.idx.cfg.VaultPath)
 	if err != nil {
 		log.Printf("index: reindex read dir: %v", err)
@@ -177,6 +191,16 @@ func (vw *Watcher) reindexFile(path string) {
 	// Update store
 	_ = vw.idx.store.SaveVector(fm.ID, vec)
 
+	// Extract checkbox tasks (derived/disposable cache)
+	if err := vw.idx.store.ClearTasksForNote(fm.ID); err != nil {
+		log.Printf("index: clear tasks for %s: %v", fm.ID, err)
+	}
+	for _, tk := range tasks.ParseNote(fm.ID, content) {
+		if err := vw.idx.store.SaveTask(tk); err != nil {
+			log.Printf("index: save task for %s: %v", fm.ID, err)
+		}
+	}
+
 	// Update in-memory X
 	vw.idx.mu.Lock()
 	defer vw.idx.mu.Unlock()
@@ -211,6 +235,36 @@ func (vw *Watcher) ReindexAll() error {
 	// Scan all files
 	vw.reindex()
 
+	// Rebuild clusters unconditionally on a full reindex
+	return vw.recluster()
+}
+
+// EnsureClusters rebuilds the derived cluster table if needed (startup path).
+func (vw *Watcher) EnsureClusters() error {
+	return vw.recluster()
+}
+
+// recluster rebuilds the derived cluster table when the vault has enough notes
+// and enough time has passed since the last clustering run.
+func (vw *Watcher) recluster() error {
+	if vw.idx.Len() < vw.idx.cfg.ClusterN {
+		return nil
+	}
+	cooldown := time.Duration(vw.idx.cfg.ClusterHours * float64(time.Hour))
+	if cooldown > 0 && !vw.lastCluster.IsZero() && time.Since(vw.lastCluster) < cooldown {
+		return nil
+	}
+
+	cj := cluster.NewClusterJob(vw.idx.store, cluster.Config{
+		MinSim:   0.45,
+		MinNotes: vw.idx.cfg.ClusterN,
+	})
+	if err := cj.Run(); err != nil {
+		log.Printf("index: recluster: %v", err)
+		return err
+	}
+	vw.lastCluster = time.Now()
+	log.Printf("index: clusters rebuilt")
 	return nil
 }
 

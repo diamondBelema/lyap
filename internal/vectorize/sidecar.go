@@ -3,6 +3,7 @@
 package vectorize
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -86,43 +88,33 @@ func (s *Sidecar) Vectorize(text string) ([]float64, error) {
 
 // start launches the sidecar process and waits for it to bind a port.
 func (s *Sidecar) start() error {
-	s.cmd = exec.Command(s.binPath, "--model-dir", s.modelDir)
-	stdout, err := s.cmd.StdoutPipe()
+	cmd := exec.Command(s.binPath)
+	cmd.Stderr = os.Stderr
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
 	}
-	s.cmd.Stderr = nil // discard stderr for now
+	// fastembed-rs caches model weights in FASTEMBED_CACHE_DIR (defaults to
+	// ./.fastembed_cache relative to the CWD — pin it to a stable location).
+	if s.modelDir != "" {
+		cmd.Env = append(os.Environ(), "FASTEMBED_CACHE_DIR="+s.modelDir)
+	}
 
-	if err := s.cmd.Start(); err != nil {
+	if err := cmd.Start(); err != nil {
 		return err
 	}
+	s.cmd = cmd
 
-	// Read port from sidecar stdout (it prints the port on startup).
-	var port int
-	n, err := fmt.Fscan(stdout, &port)
-	if err != nil || n != 0 {
-		// Sidecar prints "PORT:<port>" — parse that.
-		buf := make([]byte, 64)
-		total := 0
-		for total < len(buf) {
-			nn, readErr := stdout.Read(buf[total:])
-			total += nn
-			if readErr != nil {
-				break
-			}
-			// Look for PORT: prefix
-			for i := 0; i < total-5; i++ {
-				if string(buf[i:i+5]) == "PORT:" {
-					fmt.Sscanf(string(buf[i+5:total]), "%d", &port)
-					break
-				}
-			}
-			if port > 0 {
-				break
-			}
+	// The sidecar prints "PORT:<port>" on stdout once it's serving.
+	port := 0
+	sc := bufio.NewScanner(stdout)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if strings.HasPrefix(line, "PORT:") {
+			fmt.Sscanf(line, "PORT:%d", &port)
+			break
 		}
 	}
-
 	if port <= 0 {
 		s.cmd.Process.Kill()
 		return fmt.Errorf("sidecar: could not read port from stdout")
@@ -152,8 +144,8 @@ func (s *Sidecar) Kill() {
 	}
 }
 
-// SidecarPaths returns the expected paths for the sidecar binary and model
-// directory for the current OS/arch.
+// SidecarPaths returns the expected paths for the sidecar binary and the
+// fastembed model cache directory for the current OS/arch.
 func SidecarPaths(baseDir string) (binDir, modelDir, binPath string) {
 	goos := runtime.GOOS
 	goarch := runtime.GOARCH
@@ -163,7 +155,7 @@ func SidecarPaths(baseDir string) (binDir, modelDir, binPath string) {
 	}
 	binDir = filepath.Join(baseDir, "bin")
 	binPath = filepath.Join(binDir, fmt.Sprintf("lyap-sidecar-%s-%s%s", goos, goarch, ext))
-	modelDir = filepath.Join(baseDir, "models", "all-MiniLM-L6-v2")
+	modelDir = filepath.Join(baseDir, "fastembed")
 	return
 }
 

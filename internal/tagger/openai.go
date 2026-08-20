@@ -84,18 +84,25 @@ func New(cfg Config) *OpenAIClient {
 	}
 }
 
-func (c *OpenAIClient) ExtractTags(content string) ([]string, error) {
+func (c *OpenAIClient) ExtractTags(content string, existingTags []string) ([]string, error) {
 	// Truncate content to avoid token limits
 	if len(content) > 4000 {
 		content = content[:4000]
 	}
 
-	prompt := fmt.Sprintf(`Extract 2-5 tags from this note. Return ONLY a JSON array of lowercase strings, nothing else.
+	// Build prompt with existing tags so AI reuses them
+	tagContext := ""
+	if len(existingTags) > 0 {
+		tagContext = fmt.Sprintf("\n\nExisting tags in the system (reuse these when they fit):\n%s\n",
+			strings.Join(existingTags, ", "))
+	}
+
+	prompt := fmt.Sprintf(`Extract 2-5 tags from this note. Return ONLY a JSON array of lowercase strings, nothing else.%s
 
 Note:
 %s
 
-Tags:`, content)
+Tags:`, tagContext, content)
 
 	reqBody := map[string]any{
 		"model": c.cfg.Model,

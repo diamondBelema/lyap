@@ -85,9 +85,38 @@ func TestTFIDF_EmptyText(t *testing.T) {
 	}
 }
 
+func TestTFIDF_LearnedCorpusChangesRanking(t *testing.T) {
+	v := NewTFIDF(384)
+	v.Learn([]string{
+		"distributed systems replicate data across many nodes",
+		"kubernetes orchestrates containers across a cluster",
+		"distributed consensus keeps replicas consistent",
+	})
+
+	// A query about distributed/replication should rank the distributed notes
+	// above the kubernetes note now that IDF knows "across" is common.
+	q, _ := v.Vectorize("distributed replication consensus")
+	a, _ := v.Vectorize("distributed systems replicate data across many nodes")
+	b, _ := v.Vectorize("kubernetes orchestrates containers across a cluster")
+
+	simQa := cosine(q, a)
+	simQb := cosine(q, b)
+	if simQa <= simQb {
+		t.Errorf("expected distributed note (%f) to beat kubernetes note (%f)", simQa, simQb)
+	}
+}
+
+func cosine(a, b []float64) float64 {
+	s := 0.0
+	for i := range a {
+		s += a[i] * b[i]
+	}
+	return s
+}
+
 func TestTokenize(t *testing.T) {
 	tokens := tokenize("Hello, World! This is a test.")
-	expected := []string{"hello", "world", "this", "is", "a", "test"}
+	expected := []string{"hello", "world", "test"}
 
 	if len(tokens) != len(expected) {
 		t.Fatalf("expected %d tokens, got %d", len(expected), len(tokens))

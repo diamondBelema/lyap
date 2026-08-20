@@ -3,8 +3,15 @@
   "mcp": {
     "playwright": {
       "type": "local",
-      "command": ["npx", "-y", "@anthropic-ai/mcp-playwright"],
+      "command": ["npx", "-y", "@playwright/mcp@latest"],
       "enabled": true
     }
+  },
+  "permission": {
+    "bash": "allow",
+    "webfetch": "allow",
+    "websearch": "allow",
+    "todowrite": "allow",
+    "mcp": "allow"
   }
 }

@@ -2,6 +2,8 @@ package index
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -43,7 +45,43 @@ func New(cfg Config, st *store.Store, vect vectorize.Vectorizer, tags tagger.Tag
 		return nil, fmt.Errorf("index: load X: %w", err)
 	}
 
+	// Train corpus-aware vectorizers (TF-IDF IDF table) on current notes
+	if l, ok := vect.(vectorize.Learner); ok {
+		if bodies, err := readCorpus(cfg.VaultPath); err == nil {
+			l.Learn(bodies)
+		}
+	}
+
 	return idx, nil
+}
+
+// readCorpus walks the vault and returns the body (frontmatter stripped) of
+// every markdown note. Used to train corpus-aware vectorizers.
+func readCorpus(vaultPath string) ([]string, error) {
+	entries, err := os.ReadDir(vaultPath)
+	if err != nil {
+		return nil, err
+	}
+
+	var bodies []string
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".md") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(vaultPath, entry.Name()))
+		if err != nil {
+			continue
+		}
+		body := string(data)
+		if strings.HasPrefix(body, "---") {
+			parts := strings.SplitN(body, "---", 3)
+			if len(parts) >= 3 {
+				body = parts[2]
+			}
+		}
+		bodies = append(bodies, body)
+	}
+	return bodies, nil
 }
 
 // loadX rebuilds the in-memory X matrix from the store.
@@ -162,9 +200,11 @@ func (idx *Index) ListNotes() ([]NoteInfo, error) {
 		}
 
 		result[i] = NoteInfo{
-			ID:    n.ID,
-			Title: title,
-			Tags:  n.Tags,
+			ID:        n.ID,
+			Title:     title,
+			Tags:      n.Tags,
+			CreatedAt: n.CreatedAt,
+			UpdatedAt: n.UpdatedAt,
 		}
 	}
 	return result, nil
@@ -172,7 +212,119 @@ func (idx *Index) ListNotes() ([]NoteInfo, error) {
 
 // NoteInfo holds minimal note information for listing.
 type NoteInfo struct {
-	ID    string
-	Title string
-	Tags  []string
+	ID        string
+	Title     string
+	Tags      []string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// NoteDetail holds full note information including content.
+type NoteDetail struct {
+	ID            string
+	Title         string
+	Path          string
+	Tags          []string
+	TagsLocked    bool
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	Content       string // markdown body (without frontmatter)
+	BodyStartLine int    // 1-indexed file line where the body starts
+}
+
+// GetNoteDetail returns full note information including content from disk.
+func (idx *Index) GetNoteDetail(id string) (*NoteDetail, error) {
+	n, err := idx.store.GetNote(id)
+	if err != nil || n == nil {
+		return nil, fmt.Errorf("note not found: %s", id)
+	}
+
+	// Read content from disk
+	data, err := os.ReadFile(n.Path)
+	if err != nil {
+		return nil, fmt.Errorf("read note file: %w", err)
+	}
+
+	_, body := parseMarkdown(string(data))
+
+	// Extract title from path
+	title := n.Path
+	if i := strings.LastIndex(title, "/"); i >= 0 {
+		title = title[i+1:]
+	}
+	if i := strings.LastIndex(title, "."); i >= 0 {
+		title = title[:i]
+	}
+
+	return &NoteDetail{
+		ID:         n.ID,
+		Title:      title,
+		Path:       n.Path,
+		Tags:       n.Tags,
+		TagsLocked: n.TagsLocked,
+		CreatedAt:  n.CreatedAt,
+		UpdatedAt:  n.UpdatedAt,
+		Content:    body,
+	}, nil
+}
+
+// UpdateNoteContent updates a note's markdown file content.
+func (idx *Index) UpdateNoteContent(id string, content string) error {
+	n, err := idx.store.GetNote(id)
+	if err != nil || n == nil {
+		return fmt.Errorf("note not found: %s", id)
+	}
+
+	fm, body := parseMarkdown(content)
+	if fm.ID == "" {
+		fm.ID = id
+	}
+	fm.UpdatedAt = time.Now().Format(time.RFC3339)
+	if fm.CreatedAt == "" {
+		fm.CreatedAt = n.CreatedAt.Format(time.RFC3339)
+	}
+	fm.Tags = n.Tags
+	fm.TagsLocked = n.TagsLocked
+
+	return writeMarkdownFile(n.Path, fm, body)
+}
+
+// DeleteNoteFile deletes a note's markdown file from disk.
+func (idx *Index) DeleteNoteFile(id string) error {
+	n, err := idx.store.GetNote(id)
+	if err != nil || n == nil {
+		return fmt.Errorf("note not found: %s", id)
+	}
+	return os.Remove(n.Path)
+}
+
+// ToggleTask flips a checkbox item in a note's markdown (line is 1-indexed
+// against the file). The note markdown is the source of truth: this edits the
+// file through UpdateNoteContent, and the watcher re-derives tasks on reindex.
+func (idx *Index) ToggleTask(noteID string, lineNo int) error {
+	n, err := idx.store.GetNote(noteID)
+	if err != nil || n == nil {
+		return fmt.Errorf("note not found: %s", noteID)
+	}
+
+	data, err := os.ReadFile(n.Path)
+	if err != nil {
+		return fmt.Errorf("read note file: %w", err)
+	}
+	lines := strings.Split(string(data), "\n")
+	if lineNo < 1 || lineNo > len(lines) {
+		return fmt.Errorf("index: line %d out of range", lineNo)
+	}
+
+	line := lines[lineNo-1]
+	// Flip the checkbox: [ ] <-> [x]
+	if strings.Contains(line, "[ ]") {
+		lines[lineNo-1] = strings.Replace(line, "[ ]", "[x]", 1)
+	} else if strings.Contains(line, "[x]") || strings.Contains(line, "[X]") {
+		lines[lineNo-1] = strings.Replace(strings.Replace(line, "[x]", "[ ]", 1), "[X]", "[ ]", 1)
+	} else {
+		return fmt.Errorf("index: line %d is not a task item", lineNo)
+	}
+
+	return idx.UpdateNoteContent(noteID, strings.Join(lines, "\n"))
 }

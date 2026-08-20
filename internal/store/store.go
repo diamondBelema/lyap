@@ -69,6 +69,20 @@ func (s *Store) migrate() error {
 			last_accessed_at DATETIME,
 			access_count INTEGER DEFAULT 0
 		)`,
+		`CREATE TABLE IF NOT EXISTS meta (
+			key TEXT PRIMARY KEY,
+			value TEXT
+		)`,
+		`CREATE TABLE IF NOT EXISTS tasks (
+			note_id TEXT REFERENCES notes(id) ON DELETE CASCADE,
+			line_no INTEGER NOT NULL,
+			text TEXT NOT NULL,
+			done BOOLEAN NOT NULL DEFAULT 0,
+			project TEXT,
+			assignee TEXT,
+			due_date TEXT,
+			PRIMARY KEY (note_id, line_no)
+		)`,
 	}
 
 	for _, m := range migrations {
@@ -128,4 +142,35 @@ func DecayWeight(lastAccess time.Time, now time.Time, halflifeDays float64) floa
 	halflifeHours := halflifeDays * 24.0
 	// decay = exp(-ln(2) * age / halflife)
 	return math.Exp(-0.6931471805599453 * age / halflifeHours)
+}
+
+// GetMeta returns a metadata value for the given key (empty string if unset).
+func (s *Store) GetMeta(key string) (string, error) {
+	var v sql.NullString
+	err := s.db.QueryRow(`SELECT value FROM meta WHERE key = ?`, key).Scan(&v)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !v.Valid {
+		return "", nil
+	}
+	return v.String, nil
+}
+
+// SetMeta stores a metadata value for the given key.
+func (s *Store) SetMeta(key, value string) error {
+	_, err := s.db.Exec(`
+		INSERT INTO meta (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value
+	`, key, value)
+	return err
+}
+
+// ClearVectors removes all stored vectors, forcing them to be recomputed.
+func (s *Store) ClearVectors() error {
+	_, err := s.db.Exec(`DELETE FROM vectors`)
+	return err
 }
